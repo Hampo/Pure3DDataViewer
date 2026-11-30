@@ -2264,13 +2264,6 @@ public partial class FrmMain : Form
                     break;
             }
 
-            var newBytes = new byte[p3dFile.Size];
-            using var ms = new MemoryStream(newBytes);
-            if (!TSMICompressed.Checked)
-                p3dFile.Write(ms, TSMILittleEndian.Checked ? Endianness.Little : Endianness.Big, false);
-            else
-                newBytes = LZR_Compression.CompressFile(p3dFile, false, false);
-
             if (modifiedChunks.Count > 0)
             {
                 UnsavedChanges = true;
