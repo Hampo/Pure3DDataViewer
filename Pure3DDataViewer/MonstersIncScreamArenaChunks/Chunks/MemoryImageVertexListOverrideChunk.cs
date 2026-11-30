@@ -5,7 +5,7 @@ using NetP3DLib.P3D.Collections;
 
 namespace MonstersIncScreamArenaChunks.Chunks;
 
-[ChunkAttributes(0x10012)]
+[Chunk(0x10012)]
 public class MemoryImageVertexListOverrideChunk : Chunk
 {
     public uint UnknownSize

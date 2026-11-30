@@ -5,7 +5,7 @@ using NetP3DLib.P3D.Collections;
 
 namespace MonstersIncScreamArenaChunks.Chunks;
 
-[ChunkAttributes(0x1001B)]
+[Chunk(0x1001B)]
 public class TopologyOverrideChunk : Chunk
 {
     public uint UnknownSize

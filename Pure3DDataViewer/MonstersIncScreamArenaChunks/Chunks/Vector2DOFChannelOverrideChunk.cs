@@ -5,7 +5,7 @@ using NetP3DLib.P3D.Collections;
 
 namespace MonstersIncScreamArenaChunks.Chunks;
 
-[ChunkAttributes(0x121103)]
+[Chunk(0x121103)]
 public class Vector2DOFChannelOverrideChunk : Chunk
 {
     private uint _version;

@@ -5,7 +5,7 @@ using NetP3DLib.P3D.Collections;
 
 namespace MonstersIncScreamArenaChunks.Chunks;
 
-[ChunkAttributes(0x1000B)]
+[Chunk(0x1000B)]
 public class MatrixListOverrideChunk : Chunk
 {
     public uint UnknownSize

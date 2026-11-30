@@ -5,7 +5,7 @@ using NetP3DLib.P3D.Collections;
 
 namespace MonstersIncScreamArenaChunks.Chunks;
 
-[ChunkAttributes(0x1000C)]
+[Chunk(0x1000C)]
 public class WeightListOverrideChunk : Chunk
 {
     public uint UnknownSize
