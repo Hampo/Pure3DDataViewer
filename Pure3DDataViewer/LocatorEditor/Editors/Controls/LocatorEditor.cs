@@ -37,7 +37,7 @@ public partial class LocatorEditor : EditorControl
             switch (locatorChunk.TypeData)
             {
                 case LocatorChunk.EventLocatorData:
-                    if (control is EventEditor eventEditor && eventEditor.LocatorChunk.IndexInParent == locatorChunk.IndexInParent && eventEditor.LocatorChunk.Equals(locatorChunk))
+                    if (control is EventEditor eventEditor && eventEditor.LocatorChunk.Equals(locatorChunk))
                     {
                         eventEditor.UpdateValues();
                         break;
@@ -50,7 +50,7 @@ public partial class LocatorEditor : EditorControl
                     });
                     break;
                 case LocatorChunk.ScriptLocatorData:
-                    if (control is ScriptEditor scriptEditor && scriptEditor.LocatorChunk.IndexInParent == locatorChunk.IndexInParent && scriptEditor.LocatorChunk.Equals(locatorChunk))
+                    if (control is ScriptEditor scriptEditor && scriptEditor.LocatorChunk.Equals(locatorChunk))
                     {
                         scriptEditor.UpdateValues();
                         break;
