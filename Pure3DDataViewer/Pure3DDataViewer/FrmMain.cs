@@ -2178,7 +2178,18 @@ public partial class FrmMain : Form
 
         try
         {
-            var p3dFile = new P3DFile(filePath);
+            var modifiedChunks = new List<Chunk>();
+
+			using var fs = File.OpenRead(filePath);
+			if (fs.Length < P3DFile.HEADER_SIZE)
+				throw new InvalidDataException($"Specified file too short. Must be at least {P3DFile.HEADER_SIZE} bytes.");
+
+			var signatureBytes = new byte[4];
+			fs.ReadExactly(signatureBytes, 0, 4);
+			var originalSignature = BitConverter.ToUInt32(signatureBytes);
+			fs.Position = 0;
+
+			var p3dFile = new P3DFile(fs, modifiedChunks);
 
             UndoRedoManager.Instance.Clear();
             UnsavedChanges = false;
@@ -2199,8 +2210,6 @@ public partial class FrmMain : Form
             };
             _watcher.Changed += FileChanged;
 
-            var originalBytes = File.ReadAllBytes(filePath);
-            var originalSignature = BitConverter.ToUInt32(originalBytes);
             switch (originalSignature)
             {
                 case P3DFile.COMPRESSED_SIGNATURE:
@@ -2262,7 +2271,7 @@ public partial class FrmMain : Form
             else
                 newBytes = LZR_Compression.CompressFile(p3dFile, false, false);
 
-            if (!originalBytes.SequenceEqual(newBytes))
+            if (modifiedChunks.Count > 0)
             {
                 UnsavedChanges = true;
                 MessageBox.Show($"Detected that the opened file has changed values.\n\nThis is likely caused by one of the following:\n- The file contains chunks with incorrect property values that were auto corrected.\n- Some Radical files released with SHAR contain incorrect chunk headers.\n- The file contains different string padding than expected.\n\nSaving is recommended, but will result in a modified file.", "Changes detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
