@@ -3,7 +3,7 @@ using NetP3DLib.P3D;
 using NetP3DLib.P3D.Attributes;
 
 namespace CustomChunkTest.Chunks;
-[ChunkAttributes(0x69696969)]
+[Chunk(0x69696969)]
 public class DiffMatchDataChunk : Chunk
 {
     public uint ChunkIndex { get; set; }
