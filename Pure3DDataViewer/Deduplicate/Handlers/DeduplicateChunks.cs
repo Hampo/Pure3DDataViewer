@@ -16,7 +16,7 @@ public class DeduplicateChunks : IFileHandler
 
     public FileCallbackResult Handle(P3DFile p3dFile)
     {
-        var seenChunks = new HashSet<Chunk>(p3dFile.Chunks.Count, ChunkStructuralComparer.Instance);
+        var seenChunks = new HashSet<Chunk>(p3dFile.Chunks.Count, ChunkDataComparer.Instance);
         var dupeIndices = new List<int>(p3dFile.Chunks.Count);
 
         for (int i = 0; i < p3dFile.Chunks.Count; i++)
@@ -43,46 +43,15 @@ public class DeduplicateChunks : IFileHandler
 
     public bool IsFileSupported(P3DFile p3dFile) => true;
 
-	private sealed class ChunkStructuralComparer : IEqualityComparer<Chunk>
+	private sealed class ChunkDataComparer : IEqualityComparer<Chunk>
 	{
-		public static ChunkStructuralComparer Instance { get; } = new();
+		public static ChunkDataComparer Instance { get; } = new();
 
-		private ChunkStructuralComparer()
+		private ChunkDataComparer()
 		{
 		}
 
-		public bool Equals(Chunk? x, Chunk? y)
-		{
-			if (ReferenceEquals(x, y))
-				return true;
-
-			if (x is null || y is null)
-				return false;
-
-			if (x.ID != y.ID)
-				return false;
-
-			var dataLength = x.DataLength;
-			if (dataLength != y.DataLength)
-				return false;
-
-			var childCount = x.GetChildCount();
-			if (childCount != y.Children.Count)
-				return false;
-
-			var dataBytes = x.DataBytes;
-			var dataBytes2 = y.DataBytes;
-
-			for (var i = 0; i < dataLength; i++)
-				if (dataBytes[i] != dataBytes2[i])
-					return false;
-
-			for (var i = 0; i < childCount; i++)
-				if (!Equals(x.Children[i], y.Children[i]))
-					return false;
-
-			return true;
-		}
+		public bool Equals(Chunk? x, Chunk? y) => x is null ? y is null : x.DataEquals(y);
 
 		public int GetHashCode(Chunk chunk)
 		{
@@ -100,7 +69,7 @@ public class DeduplicateChunks : IFileHandler
 			for (var i = 0; i < dataLength; i++)
 				hash.Add(dataBytes[i]);
 
-			var childCount = chunk.GetChildCount();
+			var childCount = chunk.Children.Count;
 			hash.Add(childCount);
 
 			for (var i = 0; i < childCount; i++)
