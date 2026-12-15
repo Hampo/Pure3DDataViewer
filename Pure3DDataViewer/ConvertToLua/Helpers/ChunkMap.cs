@@ -46,7 +46,7 @@ internal static class ChunkMap
             PropertyOrder = {
                 nameof(AnimatedObjectFactoryChunk.Version),
                 nameof(AnimatedObjectFactoryChunk.Name),
-                nameof(AnimatedObjectFactoryChunk.BaseAnimation),
+                nameof(AnimatedObjectFactoryChunk.BaseDrawable),
                 nameof(AnimatedObjectFactoryChunk.NumAnimations),
             }
         });
