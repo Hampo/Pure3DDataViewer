@@ -1,286 +1,313 @@
 ﻿using NetP3DLib.Numerics;
 using NetP3DLib.P3D.Chunks;
-using System.Diagnostics;
 using System.Numerics;
 
 namespace CarPhysicsObjectGenerator.Helpers;
 
 public static class PhysicsObjectGenerator
 {
-    private static readonly HashSet<string> JointNames =
-    [
-        "DoorDRot", "DoorPRot", "TrunkRot", "HoodRot", "w0", "w1", "w2", "w3"
-    ];
-    private static readonly HashSet<string> JointNamesBV =
-    [
-        "w0", "w1", "w2", "w3"
-    ];
+	public static PhysicsObjectChunk GeneratePhysicsObject(SkeletonChunk skeleton, CollisionObjectChunk collisionObject, bool BV = false)
+	{
+		var collisionVolume = collisionObject.GetFirstChunkOfType<CollisionVolumeChunk>()
+			?? throw new InvalidDataException($"No Collision Volume found in {collisionObject}.");
 
-    public static PhysicsObjectChunk GeneratePhysicsObject(SkeletonChunk skeleton, CollisionObjectChunk collisionObject, bool BV = false)
-    {
-        var jointNames = BV ? JointNamesBV : JointNames;
+		var hinged = skeleton.GetChunksOfType<SkeletonJointChunk>().Any(z => z.Name is "HoodRot" or "TrunkRot") && !BV;
+		var physicsObject = new PhysicsObjectChunk(collisionObject.Name, 1, hinged ? "hardmetal" : "", skeleton.NumJoints, 0, 1);
 
-        var collisionVolume = collisionObject.GetFirstChunkOfType<CollisionVolumeChunk>() ?? throw new InvalidDataException($"No Collision Volume found in {collisionObject}.");
-        var physicsObject = new PhysicsObjectChunk(collisionObject.Name, 1, "", skeleton.NumJoints, 0, 1);
+		var joints = skeleton.GetChunksOfType<SkeletonJointChunk>();
+		var allVolumes = CollectShapeVolumes(collisionVolume).ToList();
 
-        var joints = skeleton.GetChunksOfType<SkeletonJointChunk>();
+		if (allVolumes.Any(v => v.ObjectReferenceIndex >= joints.Count))
+			throw new InvalidDataException($"A Volume references a joint index greater than the skeleton's joint count.");
 
-        for (int jointIndex = 0; jointIndex < joints.Count; jointIndex++)
-        {
-            var joint = joints[jointIndex];
-            if (jointIndex == 0 || jointNames.Contains(joint.Name))
-            {
-                var physicsJoint = new PhysicsJointChunk(jointIndex, 0, 0, 0, 0, PhysicsJointChunk.DegreeOfFreedom.Fixed_0D);
+		for (var jointIndex = 0; jointIndex < joints.Count; jointIndex++)
+		{
+			var joint = joints[jointIndex];
 
-                // YAY HARDCODING
-                switch (joint.Name)
-                {
-                    case "DoorDRot":
-                    case "DoorPRot":
-                    case "TrunkRot":
-                        physicsJoint.Stiffness = 0.8f;
-                        physicsJoint.MinAngle = 0.0f;
-                        physicsJoint.MaxAngle = 1.0f;
-                        physicsJoint.DegreesOfFreedom = PhysicsJointChunk.DegreeOfFreedom.Hinge_1D;
-                        break;
-                    case "HoodRot":
-                        physicsJoint.Stiffness = 0.5f;
-                        physicsJoint.MinAngle = 0.0f;
-                        physicsJoint.MaxAngle = 0.5f;
-                        physicsJoint.DegreesOfFreedom = PhysicsJointChunk.DegreeOfFreedom.Hinge_1D;
-                        break;
-                }
+			var relevantVolumes = allVolumes
+				.Where(v => v.ObjectReferenceIndex == jointIndex)
+				.ToList();
 
-                var relevantVolumes = collisionVolume.GetChunksOfType<CollisionVolumeChunk>()
-                    .Where(v => v.ObjectReferenceIndex == jointIndex)
-                    .ToList();
+			if (jointIndex != 0 && relevantVolumes.Count == 0)
+				continue;
 
-                if (relevantVolumes.Count != 0)
-                {
-                    physicsJoint.Volume += relevantVolumes.Sum(CalculateVolumeMass);
+			var physicsJoint = new PhysicsJointChunk(jointIndex, 0, 0, 0, 0,
+				PhysicsJointChunk.DegreeOfFreedom.Fixed_0D);
 
-                    var centreOfMass = CalculatecentreOfMass(relevantVolumes);
-                    var physicsVector = new PhysicsVectorChunk(centreOfMass);
-                    physicsJoint.Children.Add(physicsVector);
+			if (hinged)
+			{
+				switch (joint.Name)
+				{
+					case "DoorDRot":
+					case "DoorPRot":
+					case "TrunkRot":
+						physicsJoint.Stiffness = 0.8f;
+						physicsJoint.MinAngle = 0.0f;
+						physicsJoint.MaxAngle = 1.0f;
+						physicsJoint.DegreesOfFreedom = PhysicsJointChunk.DegreeOfFreedom.Hinge_1D;
+						break;
+					case "HoodRot":
+						physicsJoint.Stiffness = 0.5f;
+						physicsJoint.MinAngle = 0.0f;
+						physicsJoint.MaxAngle = 0.5f;
+						physicsJoint.DegreesOfFreedom = PhysicsJointChunk.DegreeOfFreedom.Hinge_1D;
+						break;
+				}
+			}
 
-                    var inertiaMatrix = CalculateInertiaMatrix(relevantVolumes, centreOfMass);
-                    var physicsInertiaMatrixChunk = new PhysicsInertiaMatrixChunk(inertiaMatrix);
-                    physicsJoint.Children.Add(physicsInertiaMatrixChunk);
-                }
-                else
-                {
-                    var physicsVector = new PhysicsVectorChunk(Vector3.Zero);
-                    physicsJoint.Children.Add(physicsVector);
+			var totalMass = relevantVolumes.Sum(CalculateVolumeMass);
+			physicsJoint.Volume = totalMass;
 
-                    var physicsInertiaMatrixChunk = new PhysicsInertiaMatrixChunk(SymmetricMatrix3x3.Zero);
-                    physicsJoint.Children.Add(physicsInertiaMatrixChunk);
-                }
+			var centreOfMass = CalculatecentreOfMass(relevantVolumes);
+			physicsJoint.Children.Add(new PhysicsVectorChunk(centreOfMass));
+			physicsJoint.Children.Add(new PhysicsInertiaMatrixChunk(CalculateInertiaMatrix(relevantVolumes, centreOfMass, totalMass)));
 
-                physicsObject.Children.Add(physicsJoint);
-                physicsObject.Volume += physicsJoint.Volume;
-            }
-        }
+			physicsObject.Children.Add(physicsJoint);
+			physicsObject.Volume += physicsJoint.Volume;
+		}
 
-        return physicsObject;
-    }
+		return physicsObject;
+	}
 
-    private static Vector3 CalculatecentreOfMass(List<CollisionVolumeChunk> volumes)
-    {
-        var totalMass = 0f;
-        var weightedSum = Vector3.Zero;
+	private static bool HasShape(CollisionVolumeChunk v) =>
+		v.GetFirstChunkOfType<CollisionSphereChunk>() is not null ||
+		v.GetFirstChunkOfType<CollisionOrientedBoundingBoxChunk>() is not null ||
+		v.GetFirstChunkOfType<CollisionCylinderChunk>() is not null;
 
-        foreach (var volume in volumes)
-        {
-            var vector = volume.Children[0].GetFirstChunkOfType<CollisionVectorChunk>();
-            if (vector == null) continue;
+	private static IEnumerable<CollisionVolumeChunk> CollectShapeVolumes(CollisionVolumeChunk parent)
+	{
+		foreach (var child in parent.GetChunksOfType<CollisionVolumeChunk>())
+		{
+			if (HasShape(child))
+				yield return child;
 
-            var mass = CalculateVolumeMass(volume);
-            totalMass += mass;
-            weightedSum += vector.Vector * mass;
-        }
+			foreach (var nested in CollectShapeVolumes(child))
+				yield return nested;
+		}
+	}
 
-        return totalMass > 0 ? weightedSum / totalMass : Vector3.Zero;
-    }
+	private static Vector3 CalculatecentreOfMass(List<CollisionVolumeChunk> volumes)
+	{
+		var totalMass = 0f;
+		var weightedSum = Vector3.Zero;
 
-    private static float CalculateVolumeMass(CollisionVolumeChunk volume)
-    {
-        if (volume.Children.OfType<CollisionSphereChunk>().FirstOrDefault() is CollisionSphereChunk sphere)
-            return 4f / 3f * MathF.PI * MathF.Pow(sphere.Radius, 3);
+		foreach (var volume in volumes)
+		{
+			var mass = CalculateVolumeMass(volume);
+			var centre = GetCollisionCentre(volume);
 
-        if (volume.Children.OfType<CollisionOrientedBoundingBoxChunk>().FirstOrDefault() is CollisionOrientedBoundingBoxChunk obb)
-            return 8f * obb.HalfExtents.X * obb.HalfExtents.Y * obb.HalfExtents.Z;
+			totalMass += mass;
+			weightedSum += centre * mass;
+		}
 
-        if (volume.Children.OfType<CollisionCylinderChunk>().FirstOrDefault() is CollisionCylinderChunk cylinder)
-            return MathF.PI * MathF.Pow(cylinder.Radius, 2) * (cylinder.HalfLength * 2);
+		return totalMass > 0 ? weightedSum / totalMass : Vector3.Zero;
+	}
 
-        return 0f;
-    }
+	private static Vector3 GetCollisionCentre(CollisionVolumeChunk volume)
+	{
+		if (volume.GetFirstChunkOfType<CollisionSphereChunk>() is { } sphere)
+		{
+			var vectors = sphere.GetChunksOfType<CollisionVectorChunk>();
+			if (vectors.Count != 1)
+				throw new InvalidDataException("A Collision Sphere Chunk does not have the correct number of sub vectors.");
 
-    private static SymmetricMatrix3x3 CalculateInertiaMatrix(List<CollisionVolumeChunk> volumes, Vector3 centreOfMass)
-    {
-        var inertiaMatrix = new SymmetricMatrix3x3();
+			return vectors[0].Vector;
+		}
 
-        var totalMass = 0f;
-        foreach (var volume in volumes)
-        {
-            var vector = volume.Children[0].GetFirstChunkOfType<CollisionVectorChunk>();
-            if (vector == null) continue;
+		if (volume.GetFirstChunkOfType<CollisionOrientedBoundingBoxChunk>() is { } obb)
+		{
+			var vectors = obb.GetChunksOfType<CollisionVectorChunk>();
+			if (vectors.Count != 4)
+				throw new InvalidDataException("A Collision Oriented Bounding Box Chunk does not have the correct number of sub vectors.");
 
-            var mass = CalculateVolumeMass(volume);
-            totalMass += mass;
+			return vectors[0].Vector;
+		}
 
-            if (volume.GetFirstChunkOfType<CollisionOrientedBoundingBoxChunk>() is CollisionOrientedBoundingBoxChunk obb)
-            {
-                var ex = obb.HalfExtents.X * 2;
-                var ey = obb.HalfExtents.Y * 2;
-                var ez = obb.HalfExtents.Z * 2;
-                const float massFactor = 1f / 12f;
+		if (volume.GetFirstChunkOfType<CollisionCylinderChunk>() is { } cylinder)
+		{
+			var vectors = cylinder.GetChunksOfType<CollisionVectorChunk>();
+			if (vectors.Count != 2)
+				throw new InvalidDataException("A Collision Cylinder Chunk does not have the correct number of sub vectors.");
 
-                float[,] inertia = new float[3, 3];
-                inertia[0, 0] = massFactor * (ey * ey + ez * ez);
-                inertia[1, 1] = massFactor * (ex * ex + ez * ez);
-                inertia[2, 2] = massFactor * (ex * ex + ey * ey);
+			return vectors[0].Vector;
+		}
 
-                var vectors = obb.GetChunksOfType<CollisionVectorChunk>();
-                if (vectors.Count != 4)
-                    throw new InvalidDataException("A Collision Oriented Bounding Box Chunk does not have the correct number of sub vectors.");
+		throw new InvalidDataException($"Unsupported collision shape found in {volume}.");
+	}
 
-                var matrixX = vectors[1].Vector;
-                var matrixY = vectors[2].Vector;
-                var matrixZ = vectors[3].Vector;
-                float[,] rot =
-                {
-                    { matrixX.X, matrixX.Y, matrixX.Z },
-                    { matrixY.X, matrixY.Y, matrixY.Z },
-                    { matrixZ.X, matrixZ.Y, matrixZ.Z },
-                };
+	private static float EffectiveHalfLength(CollisionCylinderChunk c) => c.FlatEnd ? c.HalfLength : c.HalfLength + 2f * c.Radius / 3f;
 
-                var rotT = Transpose(rot);
-                var inertiaRotated = Multiply(Multiply(rotT, inertia), rot);
+	private static float CalculateVolumeMass(CollisionVolumeChunk volume)
+	{
+		if (volume.GetFirstChunkOfType<CollisionSphereChunk>() is { } sphere)
+			return 4f / 3f * MathF.PI * MathF.Pow(sphere.Radius, 3);
 
-                var localMatrix = new SymmetricMatrix3x3(
-                    inertiaRotated[0, 0], inertiaRotated[0, 1], inertiaRotated[0, 2],
-                    inertiaRotated[1, 1], inertiaRotated[1, 2],
-                    inertiaRotated[2, 2]
-                );
+		if (volume.GetFirstChunkOfType<CollisionOrientedBoundingBoxChunk>() is { } obb)
+			return 8f * obb.HalfExtents.X * obb.HalfExtents.Y * obb.HalfExtents.Z;
 
-                var centre = vectors[0].Vector - centreOfMass;
-                var localMatrixTranslated = SymmetricMatrix3x3.Translate(localMatrix, centre);
+		if (volume.GetFirstChunkOfType<CollisionCylinderChunk>() is { } cylinder)
+			return MathF.PI * MathF.Pow(cylinder.Radius, 2) * (EffectiveHalfLength(cylinder) * 2);
 
-                inertiaMatrix += localMatrixTranslated;
-            }
-            else if (volume.GetFirstChunkOfType<CollisionSphereChunk>() is CollisionSphereChunk sphere)
-            {
-                var radius = sphere.Radius;
-                const float massFactor = 2f / 5f;
+		throw new InvalidDataException($"Unsupported collision shape found in {volume}.");
+	}
 
-                var inertiaValue = massFactor * radius * radius;
+	private static SymmetricMatrix3x3 CalculateInertiaMatrix(List<CollisionVolumeChunk> volumes, Vector3 centreOfMass, float totalMass)
+	{
+		var inertiaMatrix = new float[3, 3];
 
-                var vectors = sphere.GetChunksOfType<CollisionVectorChunk>();
-                if (vectors.Count != 1)
-                    throw new InvalidDataException("A Collision Sphere Chunk does not have the correct number of sub vectors.");
+		foreach (var volume in volumes)
+		{
+			var centre = GetCollisionCentre(volume);
 
-                var localMatrix = new SymmetricMatrix3x3(inertiaValue, 0, 0, inertiaValue, 0, inertiaValue);
+			if (volume.GetFirstChunkOfType<CollisionOrientedBoundingBoxChunk>() is { } obb)
+			{
+				var ex = obb.HalfExtents.X * 2;
+				var ey = obb.HalfExtents.Y * 2;
+				var ez = obb.HalfExtents.Z * 2;
+				const float massFactor = 1f / 12f;
 
-                var centre = vectors[0].Vector - centreOfMass;
-                var localMatrixTranslated = SymmetricMatrix3x3.Translate(localMatrix, centre);
+				float[,] inertia =
+				{
+					{ massFactor * (ey * ey + ez * ez), 0, 0 },
+					{ 0, massFactor * (ex * ex + ez * ez), 0 },
+					{ 0, 0, massFactor * (ex * ex + ey * ey) }
+				};
 
-                inertiaMatrix += localMatrixTranslated;
-            }
-            else if (volume.GetFirstChunkOfType<CollisionCylinderChunk>() is CollisionCylinderChunk cylinder)
-            {
-                var radius = cylinder.Radius;
-                var halfLength = cylinder.HalfLength;
-                const float massFactor = 1f;
+				var vectors = obb.GetChunksOfType<CollisionVectorChunk>();
+				if (vectors.Count != 4)
+					throw new InvalidDataException("A Collision Oriented Bounding Box Chunk does not have the correct number of sub vectors.");
 
-                var inertiaX = 1f / 12f * massFactor * (3 * radius * radius + halfLength * halfLength);
-                var inertiaY = 1f / 2f * massFactor * radius * radius;
-                var inertiaZ = inertiaX;
+				var matrixX = vectors[1].Vector;
+				var matrixY = vectors[2].Vector;
+				var matrixZ = vectors[3].Vector;
 
-                var vectors = cylinder.GetChunksOfType<CollisionVectorChunk>();
-                if (vectors.Count != 2)
-                    throw new InvalidDataException("A Collision Cylinder Chunk does not have the correct number of sub vectors.");
+				float[,] rot =
+				{
+					{ matrixX.X, matrixX.Y, matrixX.Z },
+					{ matrixY.X, matrixY.Y, matrixY.Z },
+					{ matrixZ.X, matrixZ.Y, matrixZ.Z },
+				};
 
-                var direction = vectors[1];
+				var rotT = Transpose(rot);
+				var inertiaRotated = Multiply(Multiply(rotT, inertia), rot);
 
-                var matrixX = direction.Vector;
-                var matrixY = direction.Vector;
-                var matrixZ = direction.Vector;
+				AddInertia(inertiaMatrix, inertiaRotated, totalMass, centre - centreOfMass);
+			}
+			else if (volume.GetFirstChunkOfType<CollisionSphereChunk>() is { } sphere)
+			{
+				var radius = sphere.Radius;
+				const float massFactor = 2f / 5f;
 
-                float[,] rot =
-                {
-                    { matrixX.X, matrixX.Y, matrixX.Z },
-                    { matrixY.X, matrixY.Y, matrixY.Z },
-                    { matrixZ.X, matrixZ.Y, matrixZ.Z },
-                };
+				var inertiaValue = massFactor * radius * radius;
 
-                var rotT = Transpose(rot);
-                var inertiaMatrixLocal = new float[3, 3]
-                {
-                    { inertiaX, 0, 0 },
-                    { 0, inertiaY, 0 },
-                    { 0, 0, inertiaZ }
-                };
+				var localMatrix = new float[3, 3]
+				{
+					{ inertiaValue, 0, 0 },
+					{ 0, inertiaValue, 0 },
+					{ 0, 0, inertiaValue }
+				};
 
-                var inertiaRotated = Multiply(Multiply(rotT, inertiaMatrixLocal), rot);
+				AddInertia(inertiaMatrix, localMatrix, totalMass, centre - centreOfMass);
+			}
+			else if (volume.GetFirstChunkOfType<CollisionCylinderChunk>() is { } cylinder)
+			{
+				var radius = cylinder.Radius;
+				var halfLength = EffectiveHalfLength(cylinder);
 
-                var localMatrix = new SymmetricMatrix3x3(
-                    inertiaRotated[0, 0], inertiaRotated[0, 1], inertiaRotated[0, 2],
-                    inertiaRotated[1, 1], inertiaRotated[1, 2],
-                    inertiaRotated[2, 2]
-                );
+				var vectors = cylinder.GetChunksOfType<CollisionVectorChunk>();
+				if (vectors.Count != 2)
+					throw new InvalidDataException("A Collision Cylinder Chunk does not have the correct number of sub vectors.");
 
-                var centre = vectors[0].Vector - centreOfMass;
-                var localMatrixTranslated = SymmetricMatrix3x3.Translate(localMatrix, centre);
+				var direction = Vector3.Normalize(vectors[1].Vector);
 
-                inertiaMatrix += localMatrixTranslated;
-            }
-            else
-            {
-                Debugger.Break();
-            }
-        }
+				var inertiaParallel = 1f / 2f * radius * radius;
 
-        return totalMass * inertiaMatrix;
-    }
+				var inertiaPerpendicular = 1f / 12f * (3 * radius * radius + 4 * halfLength * halfLength);
 
-    private static float[,] Transpose(float[,] matrix)
-    {
-        int rows = matrix.GetLength(0);
-        int cols = matrix.GetLength(1);
-        float[,] result = new float[cols, rows];
+				var axis = new float[]
+				{
+					direction.X,
+					direction.Y,
+					direction.Z
+				};
 
-        for (int i = 0; i < rows; i++)
-        {
-            for (int j = 0; j < cols; j++)
-            {
-                result[j, i] = matrix[i, j];
-            }
-        }
+				var localMatrix = new float[3, 3];
 
-        return result;
-    }
+				for (var i = 0; i < 3; i++)
+				{
+					for (var j = 0; j < 3; j++)
+					{
+						localMatrix[i, j] =
+							(i == j ? inertiaPerpendicular : 0f) +
+							(inertiaParallel - inertiaPerpendicular) * axis[i] * axis[j];
+					}
+				}
 
-    private static float[,] Multiply(float[,] a, float[,] b)
-    {
-        int aRows = a.GetLength(0);
-        int aCols = a.GetLength(1);
-        int bCols = b.GetLength(1);
+				AddInertia(inertiaMatrix, localMatrix, totalMass, centre - centreOfMass);
+			}
+		}
 
-        float[,] result = new float[aRows, bCols];
+		return new SymmetricMatrix3x3(
+			inertiaMatrix[0, 0], inertiaMatrix[0, 1], inertiaMatrix[0, 2],
+			inertiaMatrix[1, 1], inertiaMatrix[1, 2],
+			inertiaMatrix[2, 2]);
+	}
 
-        for (int i = 0; i < aRows; i++)
-        {
-            for (int j = 0; j < bCols; j++)
-            {
-                result[i, j] = 0;
-                for (int k = 0; k < aCols; k++)
-                {
-                    result[i, j] += a[i, k] * b[k, j];
-                }
-            }
-        }
+	private static void AddInertia(float[,] inertiaMatrix, float[,] localMatrix, float mass, Vector3 centre)
+	{
+		var x = centre.X;
+		var y = centre.Y;
+		var z = centre.Z;
 
-        return result;
-    }
+		var distanceSquared = Vector3.Dot(centre, centre);
+
+		inertiaMatrix[0, 0] += mass * (localMatrix[0, 0] + distanceSquared - x * x);
+		inertiaMatrix[0, 1] += mass * (localMatrix[0, 1] - x * y);
+		inertiaMatrix[0, 2] += mass * (localMatrix[0, 2] - x * z);
+
+		inertiaMatrix[1, 1] += mass * (localMatrix[1, 1] + distanceSquared - y * y);
+		inertiaMatrix[1, 2] += mass * (localMatrix[1, 2] - y * z);
+
+		inertiaMatrix[2, 2] += mass * (localMatrix[2, 2] + distanceSquared - z * z);
+	}
+
+	private static float[,] Transpose(float[,] matrix)
+	{
+		var rows = matrix.GetLength(0);
+		var cols = matrix.GetLength(1);
+		var result = new float[cols, rows];
+
+		for (var i = 0; i < rows; i++)
+		{
+			for (var j = 0; j < cols; j++)
+			{
+				result[j, i] = matrix[i, j];
+			}
+		}
+
+		return result;
+	}
+
+	private static float[,] Multiply(float[,] a, float[,] b)
+	{
+		var aRows = a.GetLength(0);
+		var aCols = a.GetLength(1);
+		var bCols = b.GetLength(1);
+
+		var result = new float[aRows, bCols];
+
+		for (var i = 0; i < aRows; i++)
+		{
+			for (var j = 0; j < bCols; j++)
+			{
+				result[i, j] = 0;
+				for (var k = 0; k < aCols; k++)
+				{
+					result[i, j] += a[i, k] * b[k, j];
+				}
+			}
+		}
+
+		return result;
+	}
 }
